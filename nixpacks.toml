@@ -1,11 +1,27 @@
 [phases.setup]
-nixPkgs = ["php82", "php82Extensions.pdo", "php82Extensions.pdo_mysql", "php82Extensions.mbstring", "php82Extensions.tokenizer", "php82Extensions.xml", "php82Extensions.ctype", "php82Extensions.fileinfo", "php82Extensions.openssl", "php82Extensions.curl", "composer"]
+nixPkgs = [
+  "php82",
+  "php82Extensions.pdo",
+  "php82Extensions.pdo_mysql",
+  "php82Extensions.mbstring",
+  "php82Extensions.tokenizer",
+  "php82Extensions.xml",
+  "php82Extensions.ctype",
+  "php82Extensions.fileinfo",
+  "php82Extensions.openssl",
+  "php82Extensions.curl"
+]
+aptPkgs = ["curl", "unzip"]
 
 [phases.install]
-cmds = ["composer install --no-dev --optimize-autoloader"]
+cmds = [
+  "curl -sS https://getcomposer.org/installer | php",
+  "php composer.phar install --no-dev --optimize-autoloader"
+]
 
 [phases.build]
 cmds = [
+  "php composer.phar dump-autoload --optimize",
   "php artisan migrate --force",
   "php artisan config:cache",
   "php artisan route:cache",

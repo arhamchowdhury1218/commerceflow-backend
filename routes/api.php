@@ -9,10 +9,13 @@ use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\DeliveryController;
 use App\Http\Controllers\Api\SettingsController;
 use App\Http\Controllers\Api\AnalyticsController;
+use App\Http\Controllers\Api\PasswordController;
 
 // Public routes — no token needed
 Route::post('/login',    [AuthController::class, 'login']);
 Route::post('/register', [AuthController::class, 'register']);
+Route::post('/forgot-password', [PasswordController::class, 'forgotPassword']);
+Route::post('/reset-password',  [PasswordController::class, 'resetPassword']);
 
 // Protected routes — token required
 Route::middleware('auth:sanctum')->group(function () {
@@ -41,4 +44,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/settings/test-steadfast',    [SettingsController::class, 'testSteadFast']);
 
     Route::get('/analytics', [AnalyticsController::class, 'index']);
+
+    Route::put('/settings/password', [PasswordController::class, 'changePassword']);
 });

@@ -5,47 +5,61 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Product;
 use Illuminate\Http\Request;
-use CloudinaryLabs\CloudinaryLaravel\Facades\Cloudinary;
+use Illuminate\Support\Facades\Http;
 
 class ImageController extends Controller
 {
     // POST /api/products/{product}/images
-    // Upload one image and add it to the product's images array
     public function upload(Request $request, Product $product)
     {
-        // Authorization check
         if ($product->business_id !== $request->user()->business->id) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
         $request->validate([
             'image' => 'required|image|mimes:jpeg,png,jpg,webp|max:5120',
-            // max:5120 = 5MB maximum file size
         ]);
 
         try {
-            // Upload to Cloudinary
-            // folder: organizes images in Cloudinary dashboard
-            $result = Cloudinary::upload(
-                $request->file('image')->getRealPath(),
-                [
-                    'folder'         => 'commerceflow/products',
-                    'transformation' => [
-                        'quality' => 'auto',
-                        // auto quality reduces file size without visible loss
-                        'fetch_format' => 'auto',
-                        // auto format serves WebP to browsers that support it
-                    ],
-                ]
-            );
+            $cloudName  = config('services.cloudinary.cloud_name');
+            $apiKey     = config('services.cloudinary.api_key');
+            $apiSecret  = config('services.cloudinary.api_secret');
+            $timestamp  = time();
 
-            $imageUrl = $result->getSecurePath();
-            // getSecurePath() returns the HTTPS URL of the uploaded image
+            // Build the signature Cloudinary requires
+            $paramsToSign = "folder=commerceflow/products&timestamp={$timestamp}";
+            $signature    = sha1($paramsToSign . $apiSecret);
 
-            // Add to product's images array
-            $images   = $product->images ?? [];
+            // Upload directly to Cloudinary REST API
+            // No package needed — just a standard HTTP multipart request
+            $response = Http::attach(
+                'file',
+                file_get_contents($request->file('image')->getRealPath()),
+                $request->file('image')->getClientOriginalName()
+            )->post("https://api.cloudinary.com/v1_1/{$cloudName}/image/upload", [
+                'api_key'   => $apiKey,
+                'timestamp' => $timestamp,
+                'signature' => $signature,
+                'folder'    => 'commerceflow/products',
+            ]);
+
+            if (!$response->successful()) {
+                \Log::error('Cloudinary upload failed', [
+                    'response' => $response->body()
+                ]);
+                return response()->json([
+                    'error'   => 'Cloudinary upload failed',
+                    'message' => $response->json('error.message') ?? 'Unknown error',
+                ], 500);
+            }
+
+            $imageUrl = $response->json('secure_url');
+
+            // Safely build images array
+            $images   = is_array($product->images) ? $product->images : [];
             $images[] = $imageUrl;
 
+            // Save to database
             $product->update(['images' => $images]);
 
             return response()->json([
@@ -54,6 +68,10 @@ class ImageController extends Controller
                 'images'    => $images,
             ]);
         } catch (\Exception $e) {
+            \Log::error('Image upload exception', [
+                'error'      => $e->getMessage(),
+                'product_id' => $product->id,
+            ]);
             return response()->json([
                 'error'   => 'Upload failed',
                 'message' => $e->getMessage(),
@@ -62,7 +80,6 @@ class ImageController extends Controller
     }
 
     // DELETE /api/products/{product}/images
-    // Remove one image from the product's images array
     public function delete(Request $request, Product $product)
     {
         if ($product->business_id !== $request->user()->business->id) {
@@ -73,24 +90,40 @@ class ImageController extends Controller
             'image_url' => 'required|string',
         ]);
 
-        // Remove the URL from the images array
-        $images = collect($product->images ?? [])
+        // Remove from our database
+        $images = collect(is_array($product->images) ? $product->images : [])
             ->filter(fn($url) => $url !== $request->image_url)
             ->values()
             ->toArray();
 
         $product->update(['images' => $images]);
 
-        // Optionally delete from Cloudinary too
-        // Extract public_id from URL and delete
+        // Try to delete from Cloudinary too
         try {
-            $publicId = $this->extractPublicId($request->image_url);
+            $cloudName = config('services.cloudinary.cloud_name');
+            $apiKey    = config('services.cloudinary.api_key');
+            $apiSecret = config('services.cloudinary.api_secret');
+            $timestamp = time();
+            $publicId  = $this->extractPublicId($request->image_url);
+
             if ($publicId) {
-                Cloudinary::destroy($publicId);
+                $signature = sha1(
+                    "public_id={$publicId}&timestamp={$timestamp}{$apiSecret}"
+                );
+
+                Http::post(
+                    "https://api.cloudinary.com/v1_1/{$cloudName}/image/destroy",
+                    [
+                        'public_id' => $publicId,
+                        'api_key'   => $apiKey,
+                        'timestamp' => $timestamp,
+                        'signature' => $signature,
+                    ]
+                );
             }
         } catch (\Exception $e) {
-            // If Cloudinary delete fails, still return success
-            // The image is already removed from our database
+            // Cloudinary delete failure should not block our response
+            \Log::warning('Cloudinary delete failed', ['error' => $e->getMessage()]);
         }
 
         return response()->json([
@@ -99,12 +132,12 @@ class ImageController extends Controller
         ]);
     }
 
-    // Helper — extract Cloudinary public_id from URL
+    // Extract Cloudinary public_id from a secure URL
     // URL: https://res.cloudinary.com/cloud/image/upload/v123/commerceflow/products/abc.jpg
     // Returns: commerceflow/products/abc
     private function extractPublicId(string $url): ?string
     {
-        preg_match('/upload\/(?:v\d+\/)?(.+)\.[a-z]+$/', $url, $matches);
+        preg_match('/upload\/(?:v\d+\/)?(.+)\.[a-z]+$/i', $url, $matches);
         return $matches[1] ?? null;
     }
 }

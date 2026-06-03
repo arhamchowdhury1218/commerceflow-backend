@@ -18,32 +18,39 @@ class Product extends Model
         'description',
         'image',
         'images',
-        // images = JSON array of Cloudinary URLs
     ];
 
     protected $casts = [
         'base_price' => 'decimal:2',
-        // decimal:2 keeps exactly 2 decimal places: 1200.00
         'images'     => 'array',
-        // cast 'array' automatically converts JSON to PHP array
-        // and PHP array back to JSON when saving
     ];
 
-    // Product belongs to one business
+    // Override the images getter to ALWAYS return an array
+    // even when the database value is null
+    public function getImagesAttribute($value): array
+    {
+        if (empty($value)) return [];
+        $decoded = json_decode($value, true);
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    // Main image is always the first image in the array
+    // Returns null if no images uploaded yet
+    public function getMainImageAttribute(): ?string
+    {
+        $images = $this->getImagesAttribute(
+            $this->attributes['images'] ?? null
+        );
+        return $images[0] ?? null;
+    }
+
     public function business()
     {
         return $this->belongsTo(Business::class);
     }
 
-    // Product has many variants (Red XL, Blue M etc.)
     public function variants()
     {
         return $this->hasMany(ProductVariant::class);
-    }
-
-    // Helper — get the first image or null
-    public function getMainImageAttribute(): ?string
-    {
-        return $this->images[0] ?? null;
     }
 }

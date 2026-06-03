@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\DeliveryController;
 use App\Http\Controllers\Api\SettingsController;
 use App\Http\Controllers\Api\AnalyticsController;
 use App\Http\Controllers\Api\PasswordController;
+use App\Http\Controllers\Api\ImageController;
 
 // Public routes — no token needed
 Route::post('/login',    [AuthController::class, 'login']);
@@ -46,4 +47,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/analytics', [AnalyticsController::class, 'index']);
 
     Route::put('/settings/password', [PasswordController::class, 'changePassword']);
+
+    Route::post('/products/{product}/images',   [ImageController::class, 'upload']);
+    Route::delete('/products/{product}/images', [ImageController::class, 'delete']);
 });

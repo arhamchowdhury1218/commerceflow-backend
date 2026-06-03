@@ -17,11 +17,16 @@ class Product extends Model
         'status',
         'description',
         'image',
+        'images',
+        // images = JSON array of Cloudinary URLs
     ];
 
     protected $casts = [
         'base_price' => 'decimal:2',
         // decimal:2 keeps exactly 2 decimal places: 1200.00
+        'images'     => 'array',
+        // cast 'array' automatically converts JSON to PHP array
+        // and PHP array back to JSON when saving
     ];
 
     // Product belongs to one business
@@ -34,5 +39,11 @@ class Product extends Model
     public function variants()
     {
         return $this->hasMany(ProductVariant::class);
+    }
+
+    // Helper — get the first image or null
+    public function getMainImageAttribute(): ?string
+    {
+        return $this->images[0] ?? null;
     }
 }

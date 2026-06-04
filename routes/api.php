@@ -50,4 +50,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::post('/products/{product}/images',   [ImageController::class, 'upload']);
     Route::delete('/products/{product}/images', [ImageController::class, 'delete']);
+
+    // ── NEW: Variant management routes ───────────────────────────────────────
+    Route::post('/products/{product}/variants',                    [ProductController::class, 'addVariant']);
+    Route::put('/products/{product}/variants/{variant}',           [ProductController::class, 'updateVariant']);
+    Route::delete('/products/{product}/variants/{variant}',        [ProductController::class, 'deleteVariant']);
 });

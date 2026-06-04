@@ -155,36 +155,52 @@ class OrderController extends Controller
 
         $order->update(['order_status' => $request->order_status]);
 
-        // ── SYNC DELIVERY STATUS ───────────────────────────────────────────
-        // When order status changes, also update the delivery record
-        // so the Deliveries page stays in sync
+        // Sync delivery status
         $delivery = $order->delivery;
-
         if ($delivery) {
             $deliveryStatusMap = [
                 'shipped'   => 'pending',
-                // shipped = SteadFast has it, pending pickup
                 'delivered' => 'delivered',
                 'returned'  => 'returned',
                 'cancelled' => 'cancelled',
             ];
-
             if (isset($deliveryStatusMap[$request->order_status])) {
                 $delivery->update([
                     'delivery_status' => $deliveryStatusMap[$request->order_status],
-                    // If marking delivered, set the delivered_at timestamp
-                    'delivered_at' => $request->order_status === 'delivered'
-                        ? now()
-                        : $delivery->delivered_at,
+                    'delivered_at'    => $request->order_status === 'delivered'
+                        ? now() : $delivery->delivered_at,
                 ]);
             }
         }
-        // ── END SYNC ───────────────────────────────────────────────────────
 
         // Send email notification
-        $order->load('customer');
-        $notificationService = new \App\Services\NotificationService();
-        $notificationService->sendOrderEmail($order, $request->order_status);
+        try {
+            $order->load('customer');
+
+            \Log::info('Attempting to send email', [
+                'order_id'      => $order->id,
+                'status'        => $request->order_status,
+                'customer_email' => $order->customer?->email,
+                'mail_host'     => config('mail.mailers.smtp.host'),
+                'mail_port'     => config('mail.mailers.smtp.port'),
+                'mail_username' => config('mail.mailers.smtp.username'),
+                'mail_from'     => config('mail.from.address'),
+            ]);
+
+            $notificationService = new \App\Services\NotificationService();
+            $notificationService->sendOrderEmail($order, $request->order_status);
+
+            \Log::info('Email sent successfully', [
+                'order_id' => $order->id,
+                'status'   => $request->order_status,
+            ]);
+        } catch (\Exception $e) {
+            \Log::error('Email send failed in updateStatus', [
+                'order_id' => $order->id,
+                'error'    => $e->getMessage(),
+                'trace'    => $e->getTraceAsString(),
+            ]);
+        }
 
         return response()->json($order);
     }

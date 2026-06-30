@@ -40,6 +40,29 @@ return [
         'base_url'   => env('STEADFAST_BASE_URL', 'https://portal.steadfast.com.bd/api/v1'),
         'test_mode'  => env('STEADFAST_TEST_MODE', false), // ← add this
     ],
+
+    'pathao' => [
+        'client_id'        => env('PATHAO_CLIENT_ID'),
+        'client_secret'    => env('PATHAO_CLIENT_SECRET'),
+        'username'         => env('PATHAO_USERNAME'),
+        'password'         => env('PATHAO_PASSWORD'),
+        'store_id'         => env('PATHAO_STORE_ID'),
+        'base_url'         => env('PATHAO_BASE_URL', 'https://api-hermes.pathao.com'),
+        // Default city/zone used until a proper location picker is built
+        // into the order form — sellers can override these in Settings
+        'default_city_id'  => env('PATHAO_DEFAULT_CITY_ID', 1),
+        'default_zone_id'  => env('PATHAO_DEFAULT_ZONE_ID', 1),
+        'test_mode'        => env('PATHAO_TEST_MODE', true),
+    ],
+
+    'redx' => [
+        'api_token'        => env('REDX_API_TOKEN'),
+        'base_url'         => env('REDX_BASE_URL', 'https://openapi.redx.com.bd/v1.0.0-beta'),
+        'pickup_store_id'  => env('REDX_PICKUP_STORE_ID'),
+        'default_area'     => env('REDX_DEFAULT_AREA', ''),
+        'default_area_id'  => env('REDX_DEFAULT_AREA_ID'),
+        'test_mode'        => env('REDX_TEST_MODE', true),
+    ],
     'cloudinary' => [
         'cloud_name' => env('CLOUDINARY_CLOUD_NAME'),
         'api_key'    => env('CLOUDINARY_API_KEY'),

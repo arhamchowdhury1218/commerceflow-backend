@@ -83,7 +83,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/deliveries/book/{order}',    [DeliveryController::class, 'book']);
     Route::post('/deliveries/sync/{delivery}', [DeliveryController::class, 'sync']);
     Route::post('/deliveries/sync-all',        [DeliveryController::class, 'syncAll']);
-    Route::get('/deliveries/balance',          [DeliveryController::class, 'balance']);
+    Route::get('/deliveries/balance',           [DeliveryController::class, 'balance']);
+    Route::get('/deliveries/balance/{courier}', [DeliveryController::class, 'balanceFor']);
 
     // ── SETTINGS ──────────────────────────────────────────────────────────
     Route::get('/settings',                 [SettingsController::class, 'index']);

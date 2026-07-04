@@ -69,4 +69,16 @@ return [
         'api_secret' => env('CLOUDINARY_API_SECRET'),
     ],
 
+    'facebook' => [
+        // A password YOU choose — must match the Verify Token you enter
+        // in the Facebook webhook settings. Facebook uses it to confirm
+        // it's really talking to your server.
+        'verify_token'  => env('FACEBOOK_VERIFY_TOKEN'),
+        // Your app secret (from App Settings → Basic). Optional now, used
+        // later to verify webhook signatures for security.
+        'app_secret'    => env('FACEBOOK_APP_SECRET'),
+        // Graph API version
+        'graph_version' => env('FACEBOOK_GRAPH_VERSION', 'v21.0'),
+    ],
+
 ];

@@ -11,6 +11,8 @@ use App\Http\Controllers\Api\SettingsController;
 use App\Http\Controllers\Api\AnalyticsController;
 use App\Http\Controllers\Api\PasswordController;
 use App\Http\Controllers\Api\ImageController;
+use App\Http\Controllers\Api\WebhookController;
+use App\Http\Controllers\Api\ConversationController;
 
 // ── PUBLIC ROUTES ─────────────────────────────────────────────────────────
 // No token required — accessible before login
@@ -18,6 +20,13 @@ Route::post('/login',           [AuthController::class, 'login']);
 Route::post('/register',        [AuthController::class, 'register']);
 Route::post('/forgot-password', [PasswordController::class, 'forgotPassword']);
 Route::post('/reset-password',  [PasswordController::class, 'resetPassword']);
+
+// ── FACEBOOK MESSENGER WEBHOOK (public — Facebook's servers call these) ────
+// GET  = Facebook's verification handshake when saving the webhook URL
+// POST = incoming message events from Facebook
+// These MUST be public: Facebook has no Sanctum token.
+Route::get('/webhooks/messenger',  [WebhookController::class, 'verify']);
+Route::post('/webhooks/messenger', [WebhookController::class, 'handle']);
 
 // ── PROTECTED ROUTES ──────────────────────────────────────────────────────
 // All routes inside this group require a valid Sanctum token
@@ -90,6 +99,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/settings',                 [SettingsController::class, 'index']);
     Route::put('/settings/profile',         [SettingsController::class, 'updateProfile']);
     Route::put('/settings/business',        [SettingsController::class, 'updateBusiness']);
+    Route::put('/settings/facebook',        [SettingsController::class, 'updateFacebook']);
     Route::put('/settings/password',        [PasswordController::class, 'changePassword']);
     Route::post('/settings/test-steadfast', [SettingsController::class, 'testSteadFast']);
+
+    // ── MESSENGER INBOX ───────────────────────────────────────────────────
+    Route::get('/conversations',                  [ConversationController::class, 'index']);
+    Route::get('/conversations/{conversation}',   [ConversationController::class, 'show']);
+    Route::post('/conversations/{conversation}/reply', [ConversationController::class, 'reply']);
 });

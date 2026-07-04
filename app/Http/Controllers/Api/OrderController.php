@@ -89,19 +89,21 @@ class OrderController extends Controller
             $totalAmount   = $subtotal + $deliveryCharge - $discount;
 
             $order = Order::create([
-                'business_id'     => $businessId,
-                'customer_id'     => $request->customer_id,
-                'order_status'    => 'pending',
-                'payment_status'  => $request->payment_status  ?? 'unpaid',
-                'payment_method'  => $request->payment_method  ?? null,
-                'courier_name'    => $request->courier_name    ?? null,
-                'source_channel'  => $request->source_channel  ?? null,
-                'subtotal'        => $subtotal,
-                'discount'        => $discount,
-                'delivery_charge' => $deliveryCharge,
-                'total_amount'    => $totalAmount,
-                'notes'           => $request->notes           ?? null,
-                'is_preorder'     => $request->is_preorder     ?? false,
+                'business_id'       => $businessId,
+                'customer_id'       => $request->customer_id,
+                'order_status'      => 'pending',
+                'payment_status'    => $request->payment_status  ?? 'unpaid',
+                'payment_method'    => $request->payment_method  ?? null,
+                'payment_reference' => $request->payment_reference ?? null,   // ← add
+                'courier_name'      => $request->courier_name    ?? null,
+                'source_channel'    => $request->source_channel  ?? null,
+                'subtotal'          => $subtotal,
+                'discount'          => $discount,
+                'delivery_charge'   => $deliveryCharge,
+                'total_amount'      => $totalAmount,
+                'paid_amount'       => (float) ($request->paid_amount ?? 0),  // ← add
+                'notes'             => $request->notes           ?? null,
+                'is_preorder'       => $request->is_preorder     ?? false,
             ]);
 
             // ── CREATE ITEMS + DEDUCT STOCK ────────────────────────────────────
@@ -230,13 +232,29 @@ class OrderController extends Controller
         }
 
         $request->validate([
-            'payment_status' => 'required|in:unpaid,partial,paid',
-            'payment_method' => 'nullable|string',
+            'payment_status'    => 'required|in:unpaid,partial,paid',
+            'payment_method'    => 'nullable|string',
+            'payment_reference' => 'nullable|string|max:191',
+            'paid_amount'       => 'nullable|numeric|min:0',
         ]);
 
+        // Work out how much has been paid.
+        // If the seller marked it fully paid but didn't type an amount,
+        // assume the whole order total was paid — saves them a step.
+        $paidAmount = $request->paid_amount;
+        if ($paidAmount === null) {
+            $paidAmount = match ($request->payment_status) {
+                'paid'   => $order->total_amount,
+                'unpaid' => 0,
+                default  => $order->paid_amount, // partial → keep existing
+            };
+        }
+
         $order->update([
-            'payment_status' => $request->payment_status,
-            'payment_method' => $request->payment_method,
+            'payment_status'    => $request->payment_status,
+            'payment_method'    => $request->payment_method,
+            'payment_reference' => $request->payment_reference,
+            'paid_amount'       => $paidAmount,
         ]);
 
         return response()->json($order);

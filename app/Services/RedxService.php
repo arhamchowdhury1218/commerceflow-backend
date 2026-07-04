@@ -64,9 +64,12 @@ class RedxService
                 // RedX calls the merchant invoice number "merchant_invoice_id"
                 'merchant_invoice_id'   => 'CF-' . str_pad($order->id, 4, '0', STR_PAD_LEFT),
 
-                'cash_collection_amount' => $order->payment_status === 'paid'
-                    ? 0
-                    : (float) $order->total_amount,
+                // Collect only what's still owed: total minus anything
+                // already paid (e.g. a bKash advance). Fully-paid → 0.
+                'cash_collection_amount' => max(
+                    0,
+                    (float) $order->total_amount - (float) $order->paid_amount
+                ),
 
                 'parcel_weight'  => 500, // grams, default estimate
                 'instruction'    => $order->notes ?? '',

@@ -121,9 +121,12 @@ class PathaoService
 
                 // amount_to_collect = Cash on Delivery amount
                 // If already paid → 0 (no COD collection needed)
-                'amount_to_collect'   => $order->payment_status === 'paid'
-                    ? 0
-                    : (float) $order->total_amount,
+                // Collect only what's still owed: total minus anything
+                // already paid (e.g. a bKash advance). Fully-paid → 0.
+                'amount_to_collect'   => max(
+                    0,
+                    (float) $order->total_amount - (float) $order->paid_amount
+                ),
             ];
 
             $response = Http::withHeaders($this->headers())

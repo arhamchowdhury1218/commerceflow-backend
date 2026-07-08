@@ -39,6 +39,26 @@ class ProductController extends Controller
             'variants.*.low_stock_threshold' => 'nullable|integer|min:0',
         ]);
 
+        // Guard against duplicate variants — two rows with the SAME
+        // color + size combination would create two inventory records
+        // for what is really one variant. We reject the request with a
+        // clear message rather than silently creating duplicates.
+        $seen = [];
+        foreach ($request->variants as $v) {
+            // Normalise: trim + lowercase so "Red"/"red "/"RED" all match,
+            // and treat missing color/size as an empty string
+            $key = strtolower(trim($v['color'] ?? '')) . '|'
+                . strtolower(trim($v['size'] ?? ''));
+            if (isset($seen[$key])) {
+                $label = trim(($v['color'] ?? '') . ' ' . ($v['size'] ?? ''));
+                $label = $label !== '' ? $label : 'blank';
+                return response()->json([
+                    'message' => "Duplicate variant: \"{$label}\" is listed more than once. Each color/size combination must be unique.",
+                ], 422);
+            }
+            $seen[$key] = true;
+        }
+
         return DB::transaction(function () use ($request) {
             // Create the product
             $product = Product::create([
@@ -159,6 +179,21 @@ class ProductController extends Controller
             'quantity'            => 'required|integer|min:0',
             'low_stock_threshold' => 'nullable|integer|min:0',
         ]);
+
+        // Reject if this color + size already exists on the product
+        $newColor = strtolower(trim($request->color ?? ''));
+        $newSize  = strtolower(trim($request->size ?? ''));
+        $duplicate = $product->variants->first(function ($v) use ($newColor, $newSize) {
+            return strtolower(trim($v->color ?? '')) === $newColor
+                && strtolower(trim($v->size ?? '')) === $newSize;
+        });
+        if ($duplicate) {
+            $label = trim(($request->color ?? '') . ' ' . ($request->size ?? ''));
+            $label = $label !== '' ? $label : 'blank';
+            return response()->json([
+                'message' => "\"{$label}\" already exists for this product. Each color/size must be unique.",
+            ], 422);
+        }
 
         return DB::transaction(function () use ($request, $product) {
             $variant = $product->variants()->create([

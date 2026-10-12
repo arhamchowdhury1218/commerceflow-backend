@@ -8,6 +8,7 @@ use App\Models\OrderItem;
 use App\Models\Inventory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use App\Services\NotificationService;
 
 class OrderController extends Controller
@@ -29,35 +30,66 @@ class OrderController extends Controller
 
     public function store(Request $request)
     {
+        $businessId = $request->user()->business->id;
+
+        // The customer and every product variant must belong to THIS seller.
+        // A bare `exists:` would let one seller order against another seller's
+        // customer or product — and deduct that seller's stock.
         $request->validate([
-            'customer_id'                       => 'required|exists:customers,id',
-            'items'                             => 'required|array|min:1',
-            'items.*.product_variant_id'        => 'required|exists:product_variants,id',
-            'items.*.quantity'                  => 'required|integer|min:1',
-            'items.*.unit_price'                => 'required|numeric|min:0',
-            'items.*.subtotal'                  => 'required|numeric|min:0',
+            'customer_id' => [
+                'required',
+                Rule::exists('customers', 'id')->where('business_id', $businessId),
+            ],
+            'items'                      => 'required|array|min:1',
+            'items.*.product_variant_id' => [
+                'required',
+                Rule::exists('product_variants', 'id')->where(
+                    fn($q) => $q->whereIn(
+                        'product_id',
+                        fn($sub) => $sub->select('id')->from('products')
+                            ->where('business_id', $businessId)
+                    )
+                ),
+            ],
+            'items.*.quantity'           => 'required|integer|min:1',
+            'items.*.unit_price'         => 'required|numeric|min:0',
+            'items.*.subtotal'           => 'required|numeric|min:0',
         ]);
 
-        return DB::transaction(function () use ($request) {
+        return DB::transaction(function () use ($request, $businessId) {
 
             // ── STOCK VALIDATION BEFORE ANYTHING ──────────────────────────────
-            // Check every item has enough stock before creating the order
+            // Check every variant has enough stock before creating the order
             // This prevents the UNSIGNED integer SQL error from going negative
-            // Runs BEFORE any database writes so nothing is saved if stock fails
-            foreach ($request->items as $item) {
+            // Runs BEFORE any order rows are written so nothing is saved if
+            // stock fails.
+            //
+            // Quantities are totalled per variant first: the same variant on
+            // two lines (2 + 2) must be checked as 4, not as 2 twice.
+            //
+            // The inventory rows are locked (SELECT ... FOR UPDATE) until the
+            // transaction ends, so two orders placed at the same moment can't
+            // both read "3 left" and both succeed.
+            $isPreorder = $request->boolean('is_preorder');
 
-                // Skip stock check for pre-orders entirely
-                if ($request->is_preorder) continue;
+            $wanted = $isPreorder
+                ? collect()
+                : collect($request->items)
+                ->groupBy('product_variant_id')
+                ->map(fn($lines) => (int) $lines->sum('quantity'));
 
-                $variantId = $item['product_variant_id'];
-                // ↑ frontend sends product_variant_id — match that here
+            $variants    = \App\Models\ProductVariant::with('product')
+                ->whereIn('id', $wanted->keys())
+                ->get()
+                ->keyBy('id');
+            $inventories = Inventory::whereIn('product_variant_id', $wanted->keys())
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('product_variant_id');
 
-                $variant   = \App\Models\ProductVariant::with('inventory', 'product')
-                    ->find($variantId);
-                $inventory = $variant?->inventory;
-
-                $available = $inventory?->quantity ?? 0;
-                $requested = (int) $item['quantity'];
+            foreach ($wanted as $variantId => $requested) {
+                $variant   = $variants->get($variantId);
+                $available = (int) ($inventories->get($variantId)?->quantity ?? 0);
 
                 if ($requested > $available) {
                     $productName  = $variant?->product?->name ?? 'Product';
@@ -78,8 +110,6 @@ class OrderController extends Controller
             }
 
             // ── CREATE ORDER ───────────────────────────────────────────────────
-            $businessId = $request->user()->business->id;
-
             // Calculate totals from items if not passed from frontend
             $subtotal = collect($request->items)
                 ->sum(fn($i) => $i['unit_price'] * $i['quantity']);
@@ -103,7 +133,7 @@ class OrderController extends Controller
                 'total_amount'      => $totalAmount,
                 'paid_amount'       => (float) ($request->paid_amount ?? 0),  // ← add
                 'notes'             => $request->notes           ?? null,
-                'is_preorder'       => $request->is_preorder     ?? false,
+                'is_preorder'       => $isPreorder,
             ]);
 
             // ── CREATE ITEMS + DEDUCT STOCK ────────────────────────────────────
@@ -118,7 +148,7 @@ class OrderController extends Controller
                 ]);
 
                 // Only deduct stock for real orders — pre-orders skip this
-                if (!$request->is_preorder) {
+                if (!$isPreorder) {
                     // Safe to decrement now — stock was validated above
                     // Stock will never go negative because of the check above
                     Inventory::where('product_variant_id', $variantId)

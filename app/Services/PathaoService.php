@@ -9,22 +9,60 @@ use Illuminate\Support\Facades\Log;
 class PathaoService
 {
     private string $baseUrl;
-    private string $clientId;
-    private string $clientSecret;
-    private string $username;
-    private string $password;
+    private ?string $clientId;
+    private ?string $clientSecret;
+    private ?string $username;
+    private ?string $password;
     private ?string $storeId;
+    private mixed $cityId;
+    private mixed $zoneId;
+    private bool $testMode;
+    private bool $configured;
 
-    public function __construct()
+    /**
+     * @param array $config  This seller's Pathao settings (client_id,
+     *                       client_secret, username, password, store_id,
+     *                       city_id, zone_id, test_mode) — see
+     *                       Business::courierConfig(). The API URL is the
+     *                       only thing read from config/services.php.
+     */
+    public function __construct(array $config = [])
     {
-        // Read credentials from config/services.php
-        // which reads from .env file
         $this->baseUrl      = config('services.pathao.base_url');
-        $this->clientId     = config('services.pathao.client_id');
-        $this->clientSecret = config('services.pathao.client_secret');
-        $this->username     = config('services.pathao.username');
-        $this->password     = config('services.pathao.password');
-        $this->storeId      = config('services.pathao.store_id');
+        $this->clientId     = $config['client_id'] ?? null;
+        $this->clientSecret = $config['client_secret'] ?? null;
+        $this->username     = $config['username'] ?? null;
+        $this->password     = $config['password'] ?? null;
+        $this->storeId      = $config['store_id'] ?? null;
+        $this->cityId       = $config['city_id'] ?? null;
+        $this->zoneId       = $config['zone_id'] ?? null;
+        $this->testMode     = (bool) ($config['test_mode'] ?? false);
+        $this->configured   = CourierManager::isComplete('pathao', $config);
+    }
+
+    private function notConfigured(): array
+    {
+        return [
+            'success' => false,
+            'message' => 'Pathao is not set up yet. Add your Pathao details in Settings → Couriers.',
+        ];
+    }
+
+    /**
+     * The token cache is keyed by the credentials themselves, so two sellers
+     * never share a token and a seller who changes their password or secret
+     * automatically gets a fresh one. The credentials are hashed — they are
+     * never part of a cache key in the clear.
+     */
+    private function tokenCacheKey(): string
+    {
+        return 'pathao_token:' . sha1(implode('|', [
+            $this->baseUrl,
+            $this->clientId,
+            $this->clientSecret,
+            $this->username,
+            $this->password,
+        ]));
     }
 
     /**
@@ -37,7 +75,7 @@ class PathaoService
      */
     private function getAccessToken(): ?string
     {
-        return Cache::remember('pathao_access_token', 50 * 60, function () {
+        return Cache::remember($this->tokenCacheKey(), 50 * 60, function () {
             $response = Http::post("{$this->baseUrl}/aladdin/api/v1/issue-token", [
                 'client_id'     => $this->clientId,
                 'client_secret' => $this->clientSecret,
@@ -68,6 +106,14 @@ class PathaoService
         ];
     }
 
+    private function authFailed(): array
+    {
+        return [
+            'success' => false,
+            'message' => 'Could not sign in to Pathao. Check your Pathao details in Settings → Couriers.',
+        ];
+    }
+
     /**
      * Create a consignment (book a parcel) with Pathao
      * Called when seller confirms an order with Pathao as courier
@@ -80,8 +126,9 @@ class PathaoService
         try {
 
             // ── TEST MODE ─────────────────────────────────────────────────────────
-            // Set PATHAO_TEST_MODE=true in .env to skip real API calls
-            if (config('services.pathao.test_mode')) {
+            // A seller can switch test mode on in Settings to skip real API
+            // calls. It is never the fallback for missing credentials.
+            if ($this->testMode) {
                 return [
                     'success'        => true,
                     'consignment_id' => 'PTEST-' . rand(100000, 999999),
@@ -91,11 +138,12 @@ class PathaoService
             }
             // ── END TEST MODE ─────────────────────────────────────────────────────
 
-            if (!$this->storeId) {
-                return [
-                    'success' => false,
-                    'message' => 'Pathao store ID is not configured. Set it in Settings before booking.',
-                ];
+            if (!$this->configured) {
+                return $this->notConfigured();
+            }
+
+            if (!$this->getAccessToken()) {
+                return $this->authFailed();
             }
 
             $payload = [
@@ -107,10 +155,10 @@ class PathaoService
                     ?? 'Address not provided',
 
                 // Pathao requires city/zone IDs from their location API.
-                // For Phase 2 these can default to a configured fallback zone
-                // until a proper city/zone picker is added to the order form.
-                'recipient_city'      => config('services.pathao.default_city_id'),
-                'recipient_zone'      => config('services.pathao.default_zone_id'),
+                // Until the order form has a city/zone picker these are the
+                // seller's own default city and zone from Settings.
+                'recipient_city'      => $this->cityId,
+                'recipient_zone'      => $this->zoneId,
 
                 'delivery_type'       => 48, // Normal delivery
                 'item_type'           => 2,  // Parcel
@@ -120,7 +168,6 @@ class PathaoService
                 'item_description'    => $this->buildItemDescription($order),
 
                 // amount_to_collect = Cash on Delivery amount
-                // If already paid → 0 (no COD collection needed)
                 // Collect only what's still owed: total minus anything
                 // already paid (e.g. a bKash advance). Fully-paid → 0.
                 'amount_to_collect'   => max(
@@ -177,11 +224,19 @@ class PathaoService
     public function getStatusByConsignmentId(string $consignmentId): array
     {
         try {
-            if (config('services.pathao.test_mode')) {
+            if ($this->testMode) {
                 return [
                     'success' => true,
                     'status'  => 'pending',
                 ];
+            }
+
+            if (!$this->configured) {
+                return $this->notConfigured();
+            }
+
+            if (!$this->getAccessToken()) {
+                return $this->authFailed();
             }
 
             $response = Http::withHeaders($this->headers())
@@ -225,6 +280,32 @@ class PathaoService
             'success' => false,
             'message' => 'Pathao does not provide a balance check via API.',
         ];
+    }
+
+    /**
+     * "Test connection" button in Settings. Always asks Pathao for a brand
+     * new token (ignoring any cached one) so a wrong password is caught
+     * immediately instead of passing on a stale token.
+     */
+    public function testConnection(): array
+    {
+        if ($this->testMode) {
+            return ['success' => true, 'message' => 'Test mode is on — no real connection was made.'];
+        }
+
+        if (!$this->configured) {
+            return $this->notConfigured();
+        }
+
+        try {
+            Cache::forget($this->tokenCacheKey());
+
+            return $this->getAccessToken()
+                ? ['success' => true, 'message' => 'Pathao connected — sign-in worked.']
+                : $this->authFailed();
+        } catch (\Exception $e) {
+            return ['success' => false, 'message' => 'Could not connect to Pathao: ' . $e->getMessage()];
+        }
     }
 
     /**

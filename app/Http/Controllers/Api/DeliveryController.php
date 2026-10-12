@@ -5,26 +5,17 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\Delivery;
-use App\Services\SteadFastService;
-use App\Services\PathaoService;
-use App\Services\RedxService;
+use App\Services\CourierManager;
 use App\Services\NotificationService;
 use Illuminate\Http\Request;
 
 class DeliveryController extends Controller
 {
-    private SteadFastService $steadfast;
-    private PathaoService $pathao;
-    private RedxService $redx;
+    private CourierManager $couriers;
 
-    public function __construct(
-        SteadFastService $steadfast,
-        PathaoService $pathao,
-        RedxService $redx
-    ) {
-        $this->steadfast = $steadfast;
-        $this->pathao    = $pathao;
-        $this->redx      = $redx;
+    public function __construct(CourierManager $couriers)
+    {
+        $this->couriers = $couriers;
     }
 
     // ── COURIER RESOLVER ────────────────────────────────────────────────────
@@ -35,18 +26,11 @@ class DeliveryController extends Controller
     // ask "give me the right service for this courier" and call the same
     // methods regardless of which courier it actually is.
     //
-    // Adding a 4th courier later only means: write the service class,
-    // add one line here. Nothing else in this controller changes.
-    private function resolveCourier(?string $courierName)
+    // The service is always built from the CALLING SELLER's own credentials
+    // (Settings → Couriers) — there are no shared, server-wide keys.
+    private function resolveCourier(Request $request, ?string $courierName)
     {
-        return match ($courierName) {
-            'pathao' => $this->pathao,
-            'redx'   => $this->redx,
-            default  => $this->steadfast,
-            // 'steadfast' and any legacy/unset value falls back to SteadFast
-            // since that was the only courier before this Phase 2 change —
-            // existing orders with courier_name='steadfast' keep working
-        };
+        return $this->couriers->for($request->user()->business, $courierName);
     }
 
     // GET /api/deliveries
@@ -83,7 +67,7 @@ class DeliveryController extends Controller
         }
 
         $courierName = $order->courier_name ?: 'steadfast';
-        $courier     = $this->resolveCourier($courierName);
+        $courier     = $this->resolveCourier($request, $courierName);
 
         $order->load(['customer', 'items.variant.product']);
         $result = $courier->createConsignment($order);
@@ -138,7 +122,7 @@ class DeliveryController extends Controller
             return response()->json(['error' => 'No consignment ID found'], 422);
         }
 
-        $courier = $this->resolveCourier($delivery->courier_name);
+        $courier = $this->resolveCourier($request, $delivery->courier_name);
 
         $result = $courier->getStatusByConsignmentId(
             $delivery->consignment_id
@@ -196,7 +180,7 @@ class DeliveryController extends Controller
         $failed  = 0;
 
         foreach ($deliveries as $delivery) {
-            $courier = $this->resolveCourier($delivery->courier_name);
+            $courier = $this->resolveCourier($request, $delivery->courier_name);
 
             $result = $courier->getStatusByConsignmentId(
                 $delivery->consignment_id
@@ -224,7 +208,7 @@ class DeliveryController extends Controller
     // "not supported" message from their own getBalance() if ever called.
     public function balance(Request $request)
     {
-        $result = $this->steadfast->getBalance();
+        $result = $this->resolveCourier($request, 'steadfast')->getBalance();
         return response()->json($result);
     }
 
@@ -232,7 +216,7 @@ class DeliveryController extends Controller
     // Explicit balance check for a specific courier (steadfast|pathao|redx)
     public function balanceFor(Request $request, string $courier)
     {
-        $result = $this->resolveCourier($courier)->getBalance();
+        $result = $this->resolveCourier($request, $courier)->getBalance();
         return response()->json($result);
     }
 }

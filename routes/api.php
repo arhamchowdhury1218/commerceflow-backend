@@ -101,6 +101,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/settings/business',        [SettingsController::class, 'updateBusiness']);
     Route::put('/settings/facebook',        [SettingsController::class, 'updateFacebook']);
     Route::put('/settings/password',        [PasswordController::class, 'changePassword']);
+    Route::put('/settings/couriers/{courier}',         [SettingsController::class, 'updateCourier']);
+    Route::delete('/settings/couriers/{courier}',      [SettingsController::class, 'deleteCourier']);
+    Route::post('/settings/couriers/{courier}/test',   [SettingsController::class, 'testCourier']);
+    // Older route, kept for frontends that haven't updated yet
     Route::post('/settings/test-steadfast', [SettingsController::class, 'testSteadFast']);
 
     // ── MESSENGER INBOX ───────────────────────────────────────────────────

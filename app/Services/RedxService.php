@@ -8,16 +8,37 @@ use Illuminate\Support\Facades\Log;
 class RedxService
 {
     private string $baseUrl;
-    private string $apiToken;
+    private ?string $apiToken;
     private ?string $pickupStoreId;
+    private ?string $defaultArea;
+    private mixed $defaultAreaId;
+    private bool $testMode;
+    private bool $configured;
 
-    public function __construct()
+    /**
+     * @param array $config  This seller's RedX settings (api_token,
+     *                       pickup_store_id, default_area, default_area_id,
+     *                       test_mode) — see Business::courierConfig().
+     *                       The API URL is the only thing read from
+     *                       config/services.php.
+     */
+    public function __construct(array $config = [])
     {
-        // Read credentials from config/services.php
-        // which reads from .env file
         $this->baseUrl       = config('services.redx.base_url');
-        $this->apiToken      = config('services.redx.api_token');
-        $this->pickupStoreId = config('services.redx.pickup_store_id');
+        $this->apiToken      = $config['api_token'] ?? null;
+        $this->pickupStoreId = $config['pickup_store_id'] ?? null;
+        $this->defaultArea   = $config['default_area'] ?? null;
+        $this->defaultAreaId = $config['default_area_id'] ?? null;
+        $this->testMode      = (bool) ($config['test_mode'] ?? false);
+        $this->configured    = CourierManager::isComplete('redx', $config);
+    }
+
+    private function notConfigured(): array
+    {
+        return [
+            'success' => false,
+            'message' => 'RedX is not set up yet. Add your RedX details in Settings → Couriers.',
+        ];
     }
 
     // Build headers required by every RedX API request
@@ -42,8 +63,9 @@ class RedxService
         try {
 
             // ── TEST MODE ─────────────────────────────────────────────────────────
-            // Set REDX_TEST_MODE=true in .env to skip real API calls
-            if (config('services.redx.test_mode')) {
+            // A seller can switch test mode on in Settings to skip real API
+            // calls. It is never the fallback for missing credentials.
+            if ($this->testMode) {
                 return [
                     'success'        => true,
                     'consignment_id' => 'RTEST-' . rand(100000, 999999),
@@ -53,11 +75,15 @@ class RedxService
             }
             // ── END TEST MODE ─────────────────────────────────────────────────────
 
+            if (!$this->configured) {
+                return $this->notConfigured();
+            }
+
             $payload = [
                 'customer_name'         => $order->customer->name,
                 'customer_phone'        => $order->customer->phone,
-                'delivery_area'         => config('services.redx.default_area', ''),
-                'delivery_area_id'      => config('services.redx.default_area_id'),
+                'delivery_area'         => $this->defaultArea ?? '',
+                'delivery_area_id'      => $this->defaultAreaId,
                 'customer_address'      => $order->customer->delivery_address
                     ?? 'Address not provided',
 
@@ -76,8 +102,8 @@ class RedxService
                 'value'          => (float) $order->total_amount,
 
                 // RedX requires which pickup store (registered pickup address)
-                // the parcel should be collected from. Sourced from your
-                // RedX merchant dashboard's pickup store list.
+                // the parcel should be collected from. Sourced from the
+                // seller's RedX merchant dashboard's pickup store list.
                 'pickup_store_id' => $this->pickupStoreId,
 
                 // RedX expects parcel_details_json as an array of item objects,
@@ -132,11 +158,15 @@ class RedxService
     public function getStatusByConsignmentId(string $consignmentId): array
     {
         try {
-            if (config('services.redx.test_mode')) {
+            if ($this->testMode) {
                 return [
                     'success' => true,
                     'status'  => 'pending',
                 ];
+            }
+
+            if (!$this->configured) {
+                return $this->notConfigured();
             }
 
             $response = Http::withHeaders($this->headers())
@@ -179,6 +209,39 @@ class RedxService
             'success' => false,
             'message' => 'RedX does not provide a balance check via API.',
         ];
+    }
+
+    /**
+     * "Test connection" button in Settings. RedX has no balance endpoint, so
+     * this asks for the seller's pickup-store list — an authenticated call
+     * that fails with 401/403 when the token is wrong.
+     */
+    public function testConnection(): array
+    {
+        if ($this->testMode) {
+            return ['success' => true, 'message' => 'Test mode is on — no real connection was made.'];
+        }
+
+        if (!$this->configured) {
+            return $this->notConfigured();
+        }
+
+        try {
+            $response = Http::withHeaders($this->headers())
+                ->get("{$this->baseUrl}/pickup/stores");
+
+            if ($response->successful()) {
+                return ['success' => true, 'message' => 'RedX connected — your API token was accepted.'];
+            }
+
+            if (in_array($response->status(), [401, 403], true)) {
+                return ['success' => false, 'message' => 'RedX rejected your API token. Check it in Settings → Couriers.'];
+            }
+
+            return ['success' => false, 'message' => 'RedX returned an unexpected response (HTTP ' . $response->status() . ').'];
+        } catch (\Exception $e) {
+            return ['success' => false, 'message' => 'Could not connect to RedX: ' . $e->getMessage()];
+        }
     }
 
     /**

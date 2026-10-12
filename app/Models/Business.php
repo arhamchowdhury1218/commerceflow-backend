@@ -16,19 +16,30 @@ class Business extends Model
         'facebook_page_token',
         'instagram_id',
         'whatsapp_number',
+        'courier_credentials',
     ];
 
-    // The Page Access Token lets whoever holds it act as the seller's
-    // Facebook page, so it is encrypted at rest (APP_KEY) and never
-    // serialized into an API response. Server code can still read
-    // $business->facebook_page_token — `hidden` only affects toArray()/JSON.
+    // The Page Access Token and the courier API keys let whoever holds them
+    // act as the seller, so they are encrypted at rest (APP_KEY) and never
+    // serialized into an API response. Server code can still read them —
+    // `hidden` only affects toArray()/JSON.
     protected $hidden = [
         'facebook_page_token',
+        'courier_credentials',
     ];
 
     protected $casts = [
         'facebook_page_token' => 'encrypted',
+        // { "steadfast": {...}, "pathao": {...}, "redx": {...} }
+        'courier_credentials' => 'encrypted:array',
     ];
+
+    // This seller's settings for one courier (steadfast | pathao | redx).
+    // Always an array — empty when they haven't set that courier up.
+    public function courierConfig(string $courier): array
+    {
+        return $this->courier_credentials[$courier] ?? [];
+    }
 
     // Business belongs to one seller
     public function user()

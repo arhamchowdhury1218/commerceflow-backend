@@ -5,6 +5,7 @@ namespace Tests\Concerns;
 use App\Models\Business;
 use App\Models\Customer;
 use App\Models\Inventory;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\User;
@@ -61,6 +62,40 @@ trait BuildsShops
         ]);
 
         return $variant;
+    }
+
+    /** Save one courier's settings for a business, as Settings → Couriers would. */
+    protected function setCourier(Business $business, string $courier, array $config): Business
+    {
+        $all = $business->courier_credentials ?? [];
+        $all[$courier] = $config;
+        $business->courier_credentials = $all;
+        $business->save();
+
+        return $business;
+    }
+
+    /** A pending order with one line item, ready to be booked with a courier. */
+    protected function makeOrder(Business $business, ?string $courier = 'steadfast', array $overrides = []): Order
+    {
+        $variant = $this->makeVariant($business, stock: 5, price: 500);
+
+        $order = Order::create(array_merge([
+            'business_id'  => $business->id,
+            'customer_id'  => $this->makeCustomer($business)->id,
+            'courier_name' => $courier,
+            'subtotal'     => 1000,
+            'total_amount' => 1000,
+        ], $overrides));
+
+        $order->items()->create([
+            'product_variant_id' => $variant->id,
+            'quantity'           => 2,
+            'unit_price'         => 500,
+            'subtotal'           => 1000,
+        ]);
+
+        return $order;
     }
 
     protected function stockOf(ProductVariant $variant): int

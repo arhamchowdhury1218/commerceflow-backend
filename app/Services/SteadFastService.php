@@ -8,16 +8,32 @@ use Illuminate\Support\Facades\Log;
 class SteadFastService
 {
     private string $baseUrl;
-    private string $apiKey;
-    private string $secretKey;
+    private ?string $apiKey;
+    private ?string $secretKey;
+    private bool $testMode;
+    private bool $configured;
 
-    public function __construct()
+    /**
+     * @param array $config  This seller's SteadFast settings
+     *                       (api_key, secret_key, test_mode) — see
+     *                       Business::courierConfig(). The API URL is the
+     *                       only thing read from config/services.php.
+     */
+    public function __construct(array $config = [])
     {
-        // Read credentials from config/services.php
-        // which reads from .env file
-        $this->baseUrl   = config('services.steadfast.base_url');
-        $this->apiKey    = config('services.steadfast.api_key');
-        $this->secretKey = config('services.steadfast.secret_key');
+        $this->baseUrl    = config('services.steadfast.base_url');
+        $this->apiKey     = $config['api_key'] ?? null;
+        $this->secretKey  = $config['secret_key'] ?? null;
+        $this->testMode   = (bool) ($config['test_mode'] ?? false);
+        $this->configured = CourierManager::isComplete('steadfast', $config);
+    }
+
+    private function notConfigured(): array
+    {
+        return [
+            'success' => false,
+            'message' => 'SteadFast is not set up yet. Add your API keys in Settings → Couriers.',
+        ];
     }
 
     // Build headers required by every SteadFast API request
@@ -42,9 +58,10 @@ class SteadFastService
         try {
 
             // ── TEST MODE ─────────────────────────────────────────────────────────
-            // Set STEADFAST_TEST_MODE=true in .env to skip real API calls
-            // Returns fake tracking number so you can test the full flow
-            if (config('services.steadfast.test_mode')) {
+            // A seller can switch test mode on in Settings to skip real API
+            // calls. Returns a fake tracking number so they can try the full
+            // flow. It is never the fallback for missing credentials.
+            if ($this->testMode) {
                 return [
                     'success'        => true,
                     'consignment_id' => 'TEST-' . rand(100000, 999999),
@@ -54,7 +71,9 @@ class SteadFastService
             }
             // ── END TEST MODE ─────────────────────────────────────────────────────
 
-
+            if (!$this->configured) {
+                return $this->notConfigured();
+            }
 
             // Build the payload SteadFast expects
             $payload = [
@@ -128,6 +147,17 @@ class SteadFastService
     public function getStatusByConsignmentId(string $consignmentId): array
     {
         try {
+            if ($this->testMode) {
+                return [
+                    'success' => true,
+                    'status'  => 'pending',
+                ];
+            }
+
+            if (!$this->configured) {
+                return $this->notConfigured();
+            }
+
             $response = Http::withHeaders($this->headers())
                 ->get("{$this->baseUrl}/status_by_cid/{$consignmentId}");
 
@@ -164,6 +194,10 @@ class SteadFastService
     public function getStatusByTrackingCode(string $trackingCode): array
     {
         try {
+            if (!$this->configured) {
+                return $this->notConfigured();
+            }
+
             $response = Http::withHeaders($this->headers())
                 ->get("{$this->baseUrl}/status_by_trackingcode/{$trackingCode}");
 
@@ -188,6 +222,10 @@ class SteadFastService
     public function getBalance(): array
     {
         try {
+            if (!$this->configured) {
+                return $this->notConfigured();
+            }
+
             $response = Http::withHeaders($this->headers())
                 ->get("{$this->baseUrl}/get_balance");
 
@@ -205,8 +243,27 @@ class SteadFastService
     }
 
     /**
-     * Map SteadFast delivery status to our internal status
-     * SteadFast uses different status strings than our system
+     * "Test connection" button in Settings. SteadFast has a balance endpoint,
+     * which doubles as an authenticated ping.
+     */
+    public function testConnection(): array
+    {
+        if ($this->testMode) {
+            return ['success' => true, 'message' => 'Test mode is on — no real connection was made.'];
+        }
+
+        $result = $this->getBalance();
+
+        return $result['success']
+            ? ['success' => true, 'message' => 'SteadFast connected. Balance: ' . $result['balance'], 'balance' => $result['balance']]
+            : ['success' => false, 'message' => $result['message'] ?? 'Could not connect to SteadFast. Check your API keys.'];
+    }
+
+    /**
+     * Map SteadFast delivery status to our internal status.
+     * The result must be one of the values the deliveries.delivery_status
+     * column accepts: pending, picked_up, in_transit, delivered, returned,
+     * cancelled.
      */
     public function mapStatus(string $steadfastStatus): string
     {
@@ -214,10 +271,11 @@ class SteadFastService
             'delivered'                    => 'delivered',
             'partial_delivered'            => 'delivered',
             'cancelled'                    => 'cancelled',
-            'hold'                         => 'shipped',
-            'in_review'                    => 'shipped',
+            'pending'                      => 'pending',
+            'hold'                         => 'in_transit',
+            'in_review'                    => 'in_transit',
             'unknown', 'return', 'partial_return' => 'returned',
-            default                        => 'shipped',
+            default                        => 'in_transit',
         };
     }
 

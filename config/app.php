@@ -122,6 +122,9 @@ return [
         'driver' => env('APP_MAINTENANCE_DRIVER', 'file'),
         'store' => env('APP_MAINTENANCE_STORE', 'database'),
     ],
-    'frontend_url' => env('FRONTEND_URL', 'http://localhost:5173'),
+
+    // Where the React app lives; password-reset emails link here.
+    // Trailing slash removed so links don't come out as "…com//reset-password".
+    'frontend_url' => rtrim(env('FRONTEND_URL', 'http://localhost:5173'), '/'),
 
 ];

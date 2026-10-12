@@ -10,10 +10,7 @@ class ResetPasswordNotification extends ResetPassword
     // Override the reset URL to point to our React frontend
     protected function resetUrl($notifiable)
     {
-        $frontendUrl = config(
-            'app.frontend_url',
-            env('FRONTEND_URL', 'http://localhost:5173')
-        );
+        $frontendUrl = config('app.frontend_url');
 
         return $frontendUrl . '/reset-password?token=' . $this->token
             . '&email=' . urlencode($notifiable->getEmailForPasswordReset());

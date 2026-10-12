@@ -13,10 +13,15 @@ use App\Http\Controllers\Api\PasswordController;
 use App\Http\Controllers\Api\ImageController;
 use App\Http\Controllers\Api\WebhookController;
 use App\Http\Controllers\Api\ConversationController;
+use App\Http\Controllers\Api\HealthController;
+
+// ── HEALTH CHECK ──────────────────────────────────────────────────────────
+// Public, for uptime monitors. Checks the database too (see HealthController).
+Route::get('/health', HealthController::class);
 
 // ── PUBLIC ROUTES ─────────────────────────────────────────────────────────
 // No token required — accessible before login
-Route::post('/login',           [AuthController::class, 'login']);
+Route::post('/login',          [AuthController::class, 'login']);
 Route::post('/register',        [AuthController::class, 'register']);
 Route::post('/forgot-password', [PasswordController::class, 'forgotPassword']);
 Route::post('/reset-password',  [PasswordController::class, 'resetPassword']);

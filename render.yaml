@@ -1,0 +1,76 @@
+# Render Blueprint for the CommerceFlow API. See DEPLOY.md.
+# Render: New -> Blueprint -> pick this repo. Values marked `sync: false` are
+# asked for once while the Blueprint is created (they are your secrets and are
+# deliberately not stored in this file).
+services:
+  - type: web
+    name: commerceflow-api
+    runtime: docker
+    plan: free
+    # Closest Render region to Bangladesh. Pick the same area as your database.
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Laravel's built-in health route; answers even if the database is asleep
+    healthCheckPath: /up
+    autoDeployTrigger: commit
+    envVars:
+      - key: APP_NAME
+        value: CommerceFlow
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: LOG_CHANNEL
+        value: stderr
+      - key: LOG_LEVEL
+        value: error
+      - key: SESSION_DRIVER
+        value: database
+      - key: CACHE_STORE
+        value: database
+      - key: QUEUE_CONNECTION
+        value: sync
+      - key: DB_CONNECTION
+        value: mysql
+      # Free Render instances cannot send SMTP mail, so use Resend's HTTP API
+      - key: MAIL_MAILER
+        value: resend
+
+      # ---- secrets and per-deployment values: asked for on first creation ----
+      - key: APP_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_DATABASE
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_SSL_CA_PEM
+        sync: false
+      - key: FACEBOOK_VERIFY_TOKEN
+        sync: false
+      - key: FACEBOOK_APP_SECRET
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM_ADDRESS
+        sync: false
+      - key: MAIL_FROM_NAME
+        value: CommerceFlow

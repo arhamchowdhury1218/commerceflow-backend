@@ -1,121 +1,156 @@
-# Deploying the CommerceFlow API (Railway)
+# Deploying the CommerceFlow API - free: Render + Aiven
 
-The old `railway.json` / `nixpacks.toml` were removed. They pinned Railway's
-retired Nixpacks builder and started PHP's built-in dev server (`php -S`),
-which handles one request at a time - a problem because Facebook sends
-Messenger webhooks concurrently. Railway now builds PHP apps with **Railpack**
-(automatic: it sees `artisan`, installs Composer dependencies, serves with
-FrankenPHP/Caddy). Everything is configured in the Railway dashboard.
+Free, no credit card needed for either:
 
-## Verified before writing this
+- **Render** (free web service) runs the API from the `Dockerfile`.
+- **Aiven** (free plan) hosts the MySQL database.
+- **UptimeRobot** (free) pings the API every 5 minutes so it stays awake.
 
-Done on the repo (see the test suite and a production-style dry run):
+If you later outgrow this, see "Moving to a paid server" at the bottom - the
+database is plain MySQL, so moving is just copying it.
 
-- `composer install --no-dev` works, and the lock file installs on PHP 8.2
-  (`config.platform.php` is pinned to 8.2.0 so Composer never picks packages that
-  need a newer PHP than the server might use).
-- `composer audit --no-dev` reports 0 advisories (was 31).
-- With config/route/event/view caches built from **only** the variables in
-  `.env.example`, and the `.env` file then deleted, the app boots; registration,
-  settings, the signed Messenger webhook, CORS and password reset all work.
-- Migrations run cleanly on an empty database. The seeder creates no accounts.
+## Read this first: what "free" means here
 
-**Not verified** (needs the real host): Railpack/FrankenPHP itself, MySQL on
-Railway, HTTPS behind Railway's proxy. Check these in the first deploy's logs.
+| Limit | What it means for you |
+|---|---|
+| Render free services **sleep after 15 minutes with no requests** and take about a minute to wake up. | The UptimeRobot ping (step 6) prevents this. Without it, a customer message sent while the API sleeps reaches you late. |
+| 750 free instance-hours a month. | One always-awake service uses 744 hours, so it fits - but only one. |
+| Render may **restart the service at any time**. | Expect an occasional short blip. Facebook retries webhooks that fail. |
+| Render's disk is wiped on every restart. | Nothing important lives on it: logs go to Render's log viewer, photos go to Cloudinary, data is in MySQL. |
+| Aiven free MySQL: **1 GB, 76 connections, no uptime guarantee**; it can be powered off if unused. | The same ping also queries the database, which counts as use. Aiven emails you before powering it off; you can switch it back on. |
+| **Render blocks outbound SMTP** (ports 25/465/587) on free services. | Gmail SMTP will not work. Email goes through Resend (step 7). |
 
-## 1. Create the service
+## What has and has not been checked
 
-1. Railway -> New Project -> **Deploy from GitHub repo** -> `commerceflow-backend`
-   (grant Railway access to the private repo). If you deploy from the monorepo
-   instead, set the service's **Root Directory** to `backend`.
-2. In the same project: **New -> Database -> MySQL**.
+Checked on this repo: the 93 automated tests; the app boots in production mode
+from cached config using only the variables in `.env.example`; migrations run on
+an empty database; `composer audit` shows no known problems in production
+dependencies; the lock file installs on PHP 8.2 and later.
 
-## 2. Set variables on the API service (before the first deploy)
+**Not checked: the Docker image itself.** There is no Docker on the development
+PC, so the first Render build is the real test. If it fails, the build log shows
+exactly where - see "Troubleshooting".
 
-Railpack caches config during the build, so set these first; after changing any
-variable later, **redeploy** the service or the change may not apply.
+## 1. Create the database (Aiven)
+
+1. Sign up at aiven.io (no card). Create a service: **MySQL -> Free plan**. Pick
+   the region closest to Bangladesh that is offered (Singapore or India if
+   available).
+2. When it is running, open the service **Overview** and note: host, port, user,
+   password and database name (usually `defaultdb`).
+3. On the same page, copy the **CA certificate** text (starts with
+   `-----BEGIN CERTIFICATE-----`). Aiven only accepts encrypted connections.
+
+## 2. Make the app key
+
+On your PC, in the `backend` folder:
+
+```
+php artisan key:generate --show
+```
+
+Copy the `base64:...` line. **Save it in a password manager.** It encrypts
+Facebook tokens and every seller's courier keys; if it is ever lost or changed,
+sellers must re-enter them.
+
+## 3. Create the service (Render)
+
+1. Sign up at render.com with your GitHub account. Allow access to the private
+   repo `commerceflow-backend`.
+2. **New -> Blueprint** -> pick `commerceflow-backend`. Render reads
+   `render.yaml` (Docker, free plan, health check `/up`).
+3. Render asks for the secret values. Fill in:
 
 | Variable | Value |
 |---|---|
-| `APP_NAME` | `CommerceFlow` |
-| `APP_ENV` | `production` |
-| `APP_DEBUG` | `false` |
-| `APP_KEY` | output of `php artisan key:generate --show` (run locally). **Store it in a password manager** - see "APP_KEY" below |
-| `APP_URL` | `https://<your-api-domain>` (after step 4; redeploy once it is known) |
-| `FRONTEND_URL` | your React app's address, e.g. `https://app.example.com` |
-| `CORS_ALLOWED_ORIGINS` | the same frontend address(es), comma-separated |
-| `CORS_ALLOWED_ORIGIN_PATTERNS` | leave **empty** unless you want Vercel preview URLs. If unset, the default regex still allows `commerceflow-frontend*.vercel.app` |
-| `DB_CONNECTION` | `mysql` |
-| `DB_URL` | reference to the MySQL service's connection URL: `${{MySQL.MYSQL_URL}}` (confirm the exact variable name on the MySQL service's Variables tab; if there is no URL, set `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` from its `MYSQLHOST`, `MYSQLPORT`, `MYSQLDATABASE`, `MYSQLUSER`, `MYSQLPASSWORD`) |
-| `SESSION_DRIVER` / `CACHE_STORE` | `database` |
-| `QUEUE_CONNECTION` | `sync` |
-| `LOG_CHANNEL` | `stderr` |
-| `LOG_LEVEL` | `error` |
-| `FACEBOOK_VERIFY_TOKEN` | a password you invent (same text goes into Facebook, step 5) |
+| `APP_KEY` | from step 2 |
+| `APP_URL` | `https://commerceflow-api.onrender.com` for now; correct it after step 4 if Render gave a different address |
+| `FRONTEND_URL` | your React app's address, e.g. `https://your-app.vercel.app` |
+| `CORS_ALLOWED_ORIGINS` | the same address (no trailing slash) |
+| `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | from Aiven (step 1) |
+| `DB_SSL_CA_PEM` | the CA certificate text from Aiven (paste the whole block) |
+| `FACEBOOK_VERIFY_TOKEN` | a password you invent; the same text goes into Facebook (step 5) |
 | `FACEBOOK_APP_SECRET` | Facebook app -> Settings -> Basic -> App Secret |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | from cloudinary.com |
-| `MAIL_MAILER` + `MAIL_*` (or `RESEND_API_KEY`) and `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | your email provider |
-| `RAILPACK_SKIP_MIGRATIONS` | `true` (migrations run in the pre-deploy step below, not on every container start) |
+| `RESEND_API_KEY`, `MAIL_FROM_ADDRESS` | see step 7 (can be filled in later) |
 
-Courier keys (SteadFast / Pathao / RedX) are **not** variables - each seller
-enters their own in Settings -> Couriers.
+The first build takes several minutes. Watch the **Logs** tab.
 
-## 3. Service settings (dashboard)
+## 4. Check it started
 
-- **Pre-deploy command:** `php artisan migrate --force` (a failed migration
-  stops the deploy and keeps the old version running).
-- **Healthcheck path:** `/up`
-- Builder: leave on the default (Railpack). Do not set a custom start command.
-
-## 4. Public address
-
-Service -> Settings -> Networking -> **Generate Domain** (or attach your own).
-Put that address in `APP_URL`, redeploy.
+- Logs should end with Apache starting (migrations run on every start; "Nothing to
+  migrate" is normal after the first time).
+- Open `https://<your-service>.onrender.com/up` -> 200.
+- Open `.../api/health` -> `{"status":"ok"}`. That means the database works too.
+- If your address differs from `APP_URL`, fix `APP_URL` in the service's
+  **Environment** tab. After changing any variable Render restarts the service.
 
 ## 5. Connect the other pieces
 
-- **Vercel (frontend):** set `VITE_API_URL=https://<your-api-domain>/api`, then
-  redeploy the frontend (Vite bakes it in at build time).
+- **Vercel (frontend):** set `VITE_API_URL=https://<your-service>.onrender.com/api`
+  and redeploy the frontend (Vite bakes it in at build time).
 - **Facebook:** developers.facebook.com -> your app -> Messenger -> Webhooks:
-  callback URL `https://<your-api-domain>/api/webhooks/messenger`, verify token =
-  `FACEBOOK_VERIFY_TOKEN`, subscribe to `messages`. Each seller then pastes their
-  Page ID and Page Access Token in Settings (the old database - and the tokens
-  in it - is gone).
-- **Sellers** register again and re-enter courier keys in Settings -> Couriers.
-  To copy the *old shared* `.env` keys into one seller instead, set those
-  variables temporarily and run `php artisan couriers:import-env <business-id>`
-  from a Railway shell, then delete the variables.
+  callback URL `https://<your-service>.onrender.com/api/webhooks/messenger`,
+  verify token = `FACEBOOK_VERIFY_TOKEN`, subscribe to `messages`. Each seller then
+  pastes their Page ID and Page Access Token in Settings.
+- **Sellers** register, and enter their own courier keys in Settings -> Couriers.
 
-## 6. Check it worked
+## 6. Keep it awake (UptimeRobot)
 
-1. Deploy log shows migrations finishing and the app starting under
-   FrankenPHP/Caddy (**not** `php -S`).
-2. `https://<api>/up` returns 200.
-3. Register a test seller from the real frontend; sign in; open Settings.
-4. Send a test message to a connected Page; it appears in Inbox. Facebook's
-   "Test" button on the webhook should get a 200, and a request without a valid
-   signature must get 403.
-5. Book a parcel with courier **test mode** on; then a real one.
+1. Sign up at uptimerobot.com (free).
+2. **Add monitor**: type HTTP(s), URL `https://<your-service>.onrender.com/api/health`,
+   interval **5 minutes**, and turn on email alerts.
 
-## APP_KEY
+This does three jobs: stops Render from sleeping the service, keeps the Aiven
+database in use, and emails you if either is down.
 
-It encrypts Facebook Page tokens and every seller's courier keys in the
-database. If it changes, those become unreadable and sellers must re-enter them.
-Generate it once, keep it. To rotate on purpose, put the old key in
-`APP_PREVIOUS_KEYS` so existing data stays readable.
+## 7. Email (Resend)
 
-## Rollback
+Order and password-reset emails go out through Resend's web API (SMTP is blocked
+on Render's free tier).
 
-Railway -> Deployments -> redeploy a previous one. Migrations only move forward;
-the new ones in this release only add a column and re-encrypt tokens in place
-(both reversible with `php artisan migrate:rollback --step=2`, taken *before* a
-rollback of the code).
+1. Sign up at resend.com (free: 3,000 emails a month, 100 a day).
+2. Create an API key -> `RESEND_API_KEY`.
+3. **Sending to customers needs a domain you own.** Resend only lets an unverified
+   test address email *yourself*. Add a domain in Resend, add the DNS records it
+   shows, then set `MAIL_FROM_ADDRESS` to an address on that domain
+   (e.g. `orders@yourdomain.com`). A `.com` costs about $10 a year; some cheaper
+   endings cost a few dollars. A `vercel.app` address cannot be used.
+
+Until a domain is verified: the app works, order-status emails fail quietly (they
+are logged), but **"Forgot password" will return an error** for sellers.
+
+## Updating the app
+
+Push to the `main` branch of `commerceflow-backend`; Render rebuilds and
+restarts automatically. To roll back: Render -> the service -> **Events/Deploys**
+-> redeploy an earlier deploy.
+
+## Moving to a paid server later
+
+When real sellers depend on this, a $4-5/month VPS is more dependable (no
+sleeping, no restarts). The move: `mysqldump` the Aiven database, import it on
+the new server's MySQL, point `DB_*` there. Ask for the VPS setup script.
+
+## Troubleshooting
+
+| You see | Likely cause |
+|---|---|
+| Build fails at `composer install`, mentions an `ext-` | a PHP extension is missing from the base image; add it in the Dockerfile's `docker-php-ext-install` line |
+| Logs: `APP_KEY is not set` | add `APP_KEY` (step 2) |
+| Logs: `Database not reachable after 5 attempts` | wrong `DB_*` values, or the Aiven service is powered off - switch it on in Aiven |
+| `SQLSTATE ... SSL` / `certificate verify failed` | `DB_SSL_CA_PEM` missing or incomplete - paste the full certificate including the BEGIN/END lines |
+| Browser says CORS error | `CORS_ALLOWED_ORIGINS` must equal the frontend address exactly (https, no trailing slash) |
+| Facebook says "Couldn't validate the callback URL" | `FACEBOOK_VERIFY_TOKEN` differs from what you typed in Facebook, or the service is asleep |
+| Webhook returns 403 | `FACEBOOK_APP_SECRET` is missing or wrong (every call is rejected without it) |
+| Everything slow after a quiet period | the service had gone to sleep - check the UptimeRobot monitor is running |
 
 ## Known gaps worth fixing next
 
 - No rate limiting on `/api/login`, `/api/register`, `/api/forgot-password`.
-- Behind Railway's proxy every request shares the proxy's IP unless trusted
+- Behind Render's proxy every request appears to come from the proxy until trusted
   proxies are configured - needed before IP-based rate limiting means anything.
 - `/api/forgot-password` tells you whether an email has an account.
 - Cancelled / returned / deleted orders do not give their stock back.
-- The default CORS regex matches any Vercel project named `commerceflow-frontend*`.
+- The default CORS regex matches any Vercel project named `commerceflow-frontend*`;
+  set `CORS_ALLOWED_ORIGIN_PATTERNS` to an empty value to switch it off.

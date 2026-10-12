@@ -83,7 +83,9 @@ class ConfigurationTest extends TestCase
             'APP_KEY', 'APP_URL', 'FRONTEND_URL', 'DB_CONNECTION', 'DB_HOST', 'DB_DATABASE', 'DB_USERNAME',
             'DB_PASSWORD', 'CACHE_STORE', 'SESSION_DRIVER', 'FACEBOOK_VERIFY_TOKEN', 'FACEBOOK_APP_SECRET',
             'CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET', 'MAIL_MAILER',
-            'MAIL_FROM_ADDRESS', 'CORS_ALLOWED_ORIGINS',
+            'MAIL_FROM_ADDRESS', 'CORS_ALLOWED_ORIGINS', 'RESEND_API_KEY',
+            // read by config/database.php and docker/start.sh (managed MySQL needs TLS)
+            'MYSQL_ATTR_SSL_CA', 'DB_SSL_CA_PEM',
         ] as $key) {
             $this->assertContains($key, $documented, "{$key} should be in .env.example");
         }

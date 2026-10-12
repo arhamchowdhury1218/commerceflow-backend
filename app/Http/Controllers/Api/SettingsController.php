@@ -37,8 +37,11 @@ class SettingsController extends Controller
                 'mail_from'            => config('mail.from.address'),
                 // Facebook page connection — true if both the page ID and
                 // token are saved. We never send the token itself back.
+                // Checks the raw column, not the decrypted value, so this page
+                // still loads (and the seller can re-enter the token) even if
+                // a stored token can no longer be decrypted.
                 'facebook_configured'  => !empty($business->facebook_page_id)
-                    && !empty($business->facebook_page_token),
+                    && filled($business->getRawOriginal('facebook_page_token')),
                 'facebook_page_id'     => $business->facebook_page_id,
             ],
         ]);

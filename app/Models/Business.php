@@ -18,6 +18,18 @@ class Business extends Model
         'whatsapp_number',
     ];
 
+    // The Page Access Token lets whoever holds it act as the seller's
+    // Facebook page, so it is encrypted at rest (APP_KEY) and never
+    // serialized into an API response. Server code can still read
+    // $business->facebook_page_token — `hidden` only affects toArray()/JSON.
+    protected $hidden = [
+        'facebook_page_token',
+    ];
+
+    protected $casts = [
+        'facebook_page_token' => 'encrypted',
+    ];
+
     // Business belongs to one seller
     public function user()
     {

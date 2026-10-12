@@ -50,6 +50,13 @@ class WebhookController extends Controller
     // let an error bubble into a non-200 response.
     public function handle(Request $request)
     {
+        // Reject anything Facebook didn't sign with our app secret. Without
+        // this, anyone who knows a page ID could post fake messages into a
+        // seller's inbox.
+        if (!$this->hasValidSignature($request)) {
+            return response('Invalid signature', 403);
+        }
+
         $payload = $request->all();
 
         // Facebook only sends 'page' object events for Messenger
@@ -74,6 +81,24 @@ class WebhookController extends Controller
         }
 
         return response('ok', 200);
+    }
+
+    // Facebook signs the raw request body with the app secret and sends it as
+    // "X-Hub-Signature-256: sha256=<hmac>". Fails closed: with no secret
+    // configured we cannot verify anything, so nothing is accepted.
+    private function hasValidSignature(Request $request): bool
+    {
+        $secret = config('services.facebook.app_secret');
+
+        if (!$secret) {
+            Log::error('Webhook rejected: FACEBOOK_APP_SECRET is not configured');
+            return false;
+        }
+
+        $header = (string) $request->header('X-Hub-Signature-256', '');
+        $expected = 'sha256=' . hash_hmac('sha256', $request->getContent(), $secret);
+
+        return hash_equals($expected, $header);
     }
 
     // Process a single messaging event from the webhook payload
@@ -101,19 +126,13 @@ class WebhookController extends Controller
             return;
         }
 
-        // Find which seller owns this page
+        // Find which seller owns this page. A page nobody has connected is
+        // discarded — never guess a seller, or one seller's customers'
+        // messages would land in another seller's inbox.
         $business = Business::where('facebook_page_id', $pageId)->first();
 
-        // Fallback for early testing: if no business has this exact page_id
-        // saved yet, attach to the first/only business so messages still
-        // land somewhere visible. Remove this fallback once pages are
-        // properly linked per seller.
         if (!$business) {
-            $business = Business::first();
-        }
-
-        if (!$business) {
-            Log::warning('Webhook message for unknown page', ['page_id' => $pageId]);
+            Log::warning('Webhook message for unknown page discarded', ['page_id' => $pageId]);
             return;
         }
 

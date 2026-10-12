@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -12,14 +11,15 @@ class DatabaseSeeder extends Seeder
 
     /**
      * Seed the application's database.
+     *
+     * Deliberately empty. CommerceFlow needs no starter data: sellers create
+     * their own account through /api/register. This used to create a
+     * "test@example.com" user with the factory's default password, and some
+     * hosts (Railpack, for one) run `db:seed` on every start - which would
+     * plant a login with a publicly known password in production.
      */
     public function run(): void
     {
-        // User::factory(10)->create();
-
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-        ]);
+        //
     }
 }

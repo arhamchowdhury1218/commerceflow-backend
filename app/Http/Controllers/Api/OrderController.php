@@ -13,19 +13,92 @@ use App\Services\NotificationService;
 
 class OrderController extends Controller
 {
+    // Every order status, in the order the filter tabs show them
+    private const STATUSES = [
+        'pending', 'confirmed', 'packed', 'shipped', 'delivered', 'returned', 'cancelled',
+    ];
+
     // GET /api/orders
+    //
+    // One page of the seller's orders, newest first, plus the number of orders
+    // in each status (for the filter tabs).
+    //
+    //   ?page=2            which page (default 1)
+    //   ?per_page=20       page size, 1-100 (default 20)
+    //   ?status=shipped    only that status (omit or "all" for everything)
+    //   ?search=...        matches the order number ("23", "0023", "CF-0023",
+    //                      "#cf-23"), the customer's name, or their phone
+    //
+    // Filtering and searching happen here, in the database, so a seller with
+    // hundreds of orders can find any of them - not just the newest page.
     public function index(Request $request)
     {
+        $request->validate([
+            'status'   => ['nullable', Rule::in(array_merge(['all'], self::STATUSES))],
+            'search'   => 'nullable|string|max:100',
+            'per_page' => 'nullable|integer|min:1|max:100',
+        ]);
+
         $businessId = $request->user()->business->id;
+        $perPage    = (int) $request->input('per_page', 20);
+        $status     = $request->input('status');
+        $search     = trim((string) $request->input('search', ''));
 
-        $orders = Order::where('business_id', $businessId)
-            ->with(['customer', 'items.variant.product'])
-            ->latest()
-            ->paginate(20);
-        // paginate(20) returns 20 orders per page
-        // React can request page 2 with /api/orders?page=2
+        $query = Order::where('business_id', $businessId)
+            ->with(['customer', 'items.variant.product']);
 
-        return response()->json($orders);
+        if ($status && $status !== 'all') {
+            $query->where('order_status', $status);
+        }
+
+        if ($search !== '') {
+            $this->applyOrderSearch($query, $search);
+        }
+
+        // created_at alone is not enough: orders made in the same second would
+        // swap places between pages. The id breaks the tie, so paging never
+        // skips or repeats an order.
+        $page = $query->latest()->orderByDesc('id')->paginate($perPage);
+
+        // Tab badges: counts for the whole business (not narrowed by search)
+        $counts = Order::where('business_id', $businessId)
+            ->select('order_status', DB::raw('COUNT(*) as total'))
+            ->groupBy('order_status')
+            ->pluck('total', 'order_status');
+
+        $statusCounts = ['all' => (int) $counts->sum()];
+        foreach (self::STATUSES as $s) {
+            $statusCounts[$s] = (int) ($counts[$s] ?? 0);
+        }
+
+        return response()->json(
+            array_merge($page->toArray(), ['status_counts' => $statusCounts])
+        );
+    }
+
+    // Limit a query to orders matching what the seller typed in the search box
+    private function applyOrderSearch($query, string $search): void
+    {
+        // "#CF-0023" / "cf-23" / "0023" all mean order 23: strip the "#",
+        // spaces and "CF-", then leading zeros, as the order list shows ids
+        // as "CF-0023"
+        $number = preg_replace('/^0+/', '', preg_replace('/^cf-?/i', '', preg_replace('/[#\s]/', '', $search)));
+
+        // A literal % or _ typed by the seller must not act as a wildcard. "!"
+        // is the escape character because "ESCAPE '!'" behaves the same on
+        // MySQL and SQLite (a backslash does not).
+        $like = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search) . '%';
+
+        $query->where(function ($q) use ($like, $number) {
+            $q->whereHas('customer', function ($c) use ($like) {
+                $c->whereRaw("customers.name LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereRaw("customers.phone LIKE ? ESCAPE '!'", [$like]);
+            });
+
+            if ($number !== '' && ctype_digit($number)) {
+                $q->orWhereRaw('CAST(orders.id AS CHAR) LIKE ?', ['%' . $number . '%']);
+            }
+        });
     }
 
     public function store(Request $request)
